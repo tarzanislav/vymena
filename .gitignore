@@ -1,0 +1,16 @@
+# Závislosti a nástroje (bez koncovej lomky – platí aj pre odkaz)
+node_modules
+.wrangler/
+.pnpm-store/
+dist/
+coverage/
+*.log
+
+# Tajomstvá – nikdy do repozitára (nastavujú sa len v Cloudflare a v GitHub Environment)
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+KLUCE/

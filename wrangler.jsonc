@@ -1,0 +1,41 @@
+// Služba „výmena“ (Worker + D1). Zmeny tohto súboru posudzuje vlastník – rozhoduje o súkromí a prístupe.
+// Tajomstvo ZAKLADACI_KOD tu nikdy nie je: nastavuje sa v Cloudflare. Kým chýba, služba vracia 503.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "vymena",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-23",
+  // Bez telemetrie Wrangleru (súkromie).
+  "send_metrics": false,
+  // Adresa *.workers.dev; po pridelení vlastnej domény ju vypni a doplň "routes".
+  "workers_dev": true,
+  // Verejné náhľady verzií sú vypnuté.
+  "preview_urls": false,
+  "vars": {
+    // Najviac platných domácností, 1 až 10 (zakladá ich len ten, kto má zakladací kód).
+    "NAJVIAC_DOMACNOSTI": "5"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "vymena",
+      // >>> DOPLNIŤ: ID databázy z Cloudflare (README, krok 2). Nie je to tajomstvo. Kým je tu tento text, nasadenie stojí.
+      "database_id": "DOPLNIT-ID-DATABAZY-D1",
+      // Údaje len v EÚ. Určuje sa pri vytvorení databázy a neskôr sa NEDÁ zmeniť.
+      "jurisdiction": "eu",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Upratovanie: záznamy neobnovené 90 dní, raz denne (UTC).
+  "triggers": { "crons": ["37 3 * * *"] },
+  // Do Workers Logs sa neukladá nič: záznam požiadavky by obsahoval adresu, a teda aj meno záznamu. Kódy udalostí
+  // z kódu vidno len naživo. Podrobné voľby sú vypnuté aj zvlášť, keby niekto zapol hlavný prepínač.
+  "observability": {
+    "enabled": false,
+    "redact_query_string": true,
+    "logs": { "enabled": false, "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
+  // Len lokálny vývoj a testy: Worker vidí adresu https:// ako v produkcii (http:// odmieta).
+  "dev": { "upstream_protocol": "https" }
+}

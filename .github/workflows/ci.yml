@@ -1,0 +1,61 @@
+# Automatické kontroly pri každej žiadosti o zmenu (PR), na vetve main a raz týždenne. Len čítanie, žiadne tajomstvá.
+# Akcie sú pripnuté na konkrétny commit (SHA) – rovnaké ako v Prometeu. Stráži to test/politika.test.ts.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '43 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  kontroly:
+    name: Kontroly
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (verzia pnpm z package.json)
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      # Ide pred inštaláciou: nepotrebuje závislosti a pri chybe skončí skôr, než pnpm čokoľvek načíta.
+      - name: Politika repozitára (pred inštaláciou)
+        run: node --test test/politika.test.ts
+
+      - name: Inštalácia podľa lockfile
+        run: pnpm install --frozen-lockfile --config.ignore-scripts=false --config.ignore-pnpmfile=true
+
+      # Súbor sa vygeneruje znova a celý porovná – odhalí zastarané typy aj ručnú úpravu.
+      - name: Typy Workera (wrangler types)
+        run: |
+          rm worker-configuration.d.ts
+          pnpm exec wrangler types worker-configuration.d.ts
+          git diff --exit-code -- worker-configuration.d.ts
+
+      - name: Kontrola typov
+        run: pnpm run typecheck
+
+      # Zahŕňa aj integračné testy v lokálnom workerd s D1 (bez siete a bez nasadenia).
+      - name: Testy a pokrytie
+        run: pnpm run test
+
+      - name: Overenie konfigurácie nasadenia (bez nasadenia)
+        run: pnpm exec wrangler deploy --dry-run

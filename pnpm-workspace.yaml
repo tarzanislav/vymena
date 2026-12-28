@@ -1,0 +1,23 @@
+# Politika závislostí – rovnaká ako v Prometeu (ADR-0003). Za behu relé nemá žiadnu závislosť.
+
+# Nová verzia balíka sa nainštaluje až 7 dní po zverejnení (čas na odhalenie podvrhu).
+minimumReleaseAge: 10080
+
+# Zlyhať, ak balík stratil dôveryhodnosť oproti predchádzajúcim verziám.
+trustPolicy: no-downgrade
+
+# Žiadne inštalačné skripty; nový balík so skriptom zastaví inštaláciu.
+strictDepBuilds: true
+ignoreScripts: true
+
+# Nepriame závislosti nesmú pochádzať z gitu ani z priamych URL.
+blockExoticSubdeps: true
+
+# Presné verzie a prísna kontrola verzie Node.js.
+savePrefix: ''
+engineStrict: true
+
+# esbuild a workerd fungujú aj bez inštalačných skriptov (binárky sú voliteľné balíky).
+allowBuilds:
+  esbuild: false
+  workerd: false

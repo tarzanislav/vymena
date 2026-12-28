@@ -1,0 +1,8 @@
+// Testy bežia v Node.js. Kontrolujú sa testy a moduly, ktoré importujú (spoločné webové API Request/Response).
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["test/**/*.ts", "scripts/**/*.ts"]
+}

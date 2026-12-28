@@ -1,0 +1,5 @@
+// Worker: typy prostredia sú len z `wrangler types` (worker-configuration.d.ts), bez DOM a bez Node.js.
+{
+  "extends": "./tsconfig.base.json",
+  "include": ["src/**/*.ts", "worker-configuration.d.ts"]
+}

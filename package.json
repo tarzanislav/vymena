@@ -1,0 +1,22 @@
+{
+  "name": "vymena",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Výmena zašifrovaných záznamov medzi zariadeniami jednej domácnosti – Cloudflare Worker a D1. Obsah nikdy nečíta.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "politika": "node --test test/politika.test.ts",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-exclude='src/index.ts' --test-coverage-lines=95 --test-coverage-branches=90 --test-coverage-functions=95 'test/**/*.test.ts'"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2",
+    "wrangler": "4.167.0"
+  }
+}
