@@ -38,8 +38,10 @@ export interface Domacnost {
   readonly zabudnute: number;
 }
 
+const DOMACNOST = 'SELECT cislo, zrusena, zmena, zabudnute FROM domacnosti';
+
 export const domacnostPodlaKluca = (db: Databaza, odtlacok: string): Promise<Domacnost | null> =>
-  db.prepare('SELECT cislo, zrusena, zmena, zabudnute FROM domacnosti WHERE odtlacok = ?1').bind(odtlacok).first<Domacnost>();
+  db.prepare(`${DOMACNOST} WHERE odtlacok = ?1`).bind(odtlacok).first<Domacnost>();
 
 export type Zalozenie = 'zalozena' | 'existuje' | 'zrusena' | 'plno';
 
@@ -70,7 +72,7 @@ export async function zrusDomacnost(db: Databaza, domacnost: number, teraz: numb
 export type Zapis =
   | { readonly druh: 'ulozeny' | 'opakovany'; readonly zmena: number }
   | { readonly druh: 'stare_poradie'; readonly poradie: number }
-  | { readonly druh: 'denny_limit' | 'plna' | 'zrusena' };
+  | { readonly druh: 'denny_limit' | 'plna' | 'zrusena' | 'skus_znova' };
 
 export interface NovyZaznam {
   readonly meno: string;
@@ -90,10 +92,9 @@ export async function ulozZaznam(db: Databaza, domacnost: number, z: NovyZaznam,
          SELECT d.cislo, ?2, ?3, d.zmena + 1, ?4, ?5, ?6
          FROM domacnosti AS d
          WHERE d.cislo = ?1 AND d.zrusena IS NULL
-           AND (d.den <> ?7 OR d.zapisov < ?8)
+           AND (d.den < ?7 OR d.zapisov < ?8)
            AND NOT EXISTS (SELECT 1 FROM zaznamy AS s WHERE s.domacnost = ?1 AND s.meno = ?2 AND s.velkost > 0 AND s.poradie >= ?3)
-           AND (SELECT COUNT(*) FROM zaznamy AS p WHERE p.domacnost = ?1 AND p.velkost > 0 AND p.meno <> ?2) < ?9
-           AND (SELECT COALESCE(SUM(v.velkost), 0) FROM zaznamy AS v WHERE v.domacnost = ?1 AND v.velkost > 0 AND v.meno <> ?2) + ?5 <= ?10
+           AND (SELECT COUNT(*) < ?9 AND COALESCE(SUM(v.velkost), 0) + ?5 <= ?10 FROM zaznamy AS v WHERE v.domacnost = ?1 AND v.velkost > 0 AND v.meno <> ?2)
          ON CONFLICT (domacnost, meno) DO UPDATE SET
            poradie = excluded.poradie, zmena = excluded.zmena, cas = excluded.cas, velkost = excluded.velkost, obal = excluded.obal
          RETURNING zmena`,
@@ -101,7 +102,7 @@ export async function ulozZaznam(db: Databaza, domacnost: number, z: NovyZaznam,
       .bind(domacnost, z.meno, z.poradie, teraz, z.obal.velkost, z.obal.text, den(teraz), NAJVIAC_ZAPISOV_DEN, NAJVIAC_ZAZNAMOV, NAJVIAC_BAJTOV),
     db
       .prepare(
-        `UPDATE domacnosti SET zmena = zmena + 1, zapisov = CASE WHEN den = ?2 THEN zapisov + 1 ELSE 1 END, den = ?2
+        `UPDATE domacnosti SET zmena = zmena + 1, zapisov = CASE WHEN den >= ?2 THEN zapisov + 1 ELSE 1 END, den = MAX(den, ?2)
          WHERE cislo = ?1 AND EXISTS (SELECT 1 FROM zaznamy AS z WHERE z.domacnost = ?1 AND z.zmena = domacnosti.zmena + 1)`,
       )
       .bind(domacnost, den(teraz)),
@@ -119,11 +120,17 @@ async function preco(db: Databaza, domacnost: number, z: NovyZaznam, teraz: numb
   if (stary && stary.poradie === z.poradie && stary.rovnaky === 1) return { druh: 'opakovany', zmena: stary.zmena };
   if (stary && stary.poradie >= z.poradie) return { druh: 'stare_poradie', poradie: stary.poradie };
   const d = await db
-    .prepare('SELECT zrusena IS NULL AS plati, den = ?2 AND zapisov >= ?3 AS limit_dna FROM domacnosti WHERE cislo = ?1')
-    .bind(domacnost, den(teraz), NAJVIAC_ZAPISOV_DEN)
-    .first<{ plati: number; limit_dna: number }>();
+    .prepare(
+      `SELECT zrusena IS NULL AS plati, den >= ?2 AND zapisov >= ?3 AS limit_dna,
+         (SELECT COUNT(*) >= ?4 OR COALESCE(SUM(v.velkost), 0) + ?5 > ?6 FROM zaznamy AS v WHERE v.domacnost = ?1 AND v.velkost > 0 AND v.meno <> ?7) AS plna
+       FROM domacnosti WHERE cislo = ?1`,
+    )
+    .bind(domacnost, den(teraz), NAJVIAC_ZAPISOV_DEN, NAJVIAC_ZAZNAMOV, z.obal.velkost, NAJVIAC_BAJTOV, z.meno)
+    .first<{ plati: number; limit_dna: number; plna: number }>();
   if (d?.plati !== 1) return { druh: 'zrusena' };
-  return { druh: d.limit_dna === 1 ? 'denny_limit' : 'plna' };
+  if (d.limit_dna === 1) return { druh: 'denny_limit' };
+  // Dôvod medzitým pominul (polnoc, súbežné zmazanie) – program má zápis jednoducho zopakovať.
+  return { druh: d.plna === 1 ? 'plna' : 'skus_znova' };
 }
 
 /** Zmaže záznam a jeho meno si nechá ako zmazané. `false` = živý záznam s takým menom nie je. */
@@ -161,24 +168,30 @@ export interface Zmeny {
 }
 
 /**
- * Jedna strana zmien po čísle `od`, od najstaršej. Najprv sa podľa veľkostí vyberie, čo sa zmestí, a až potom sa
- * čítajú obaly. Záznam, ktorý sa medzitým zmení, dostane vyššie číslo a príde na ďalšej strane – nič sa nestratí.
+ * Jedna strana zmien po čísle `od`, od najstaršej; `null` = domácnosť medzitým zrušili. Domácnosť a zoznam strany sa
+ * čítajú v jednej dávke, aby medzi nimi nemohlo prebehnúť upratovanie. Podľa veľkostí sa vyberie, čo sa zmestí, a až
+ * potom sa čítajú obaly: záznam, ktorý sa medzitým zmení, dostane vyššie číslo a príde na ďalšej strane.
  */
-export async function zmenyOd(db: Databaza, d: Domacnost, od: number, vsetko: boolean): Promise<Zmeny> {
+export async function zmenyOd(db: Databaza, znama: Domacnost, od: number, vsetko: boolean): Promise<Zmeny | null> {
   const prazdne = { zaznamy: [], zmazane: [] };
+  if (od === znama.zmena) return { cislo: od, dalsie: false, nacitaj_vsetko: false, ...prazdne };
+
+  // Kto začína od nuly, zmazané mená nepotrebuje. Na ďalších stranách áno: záznam sa mohol zmazať počas načítavania.
+  const [domacnosti, zoznam] = await db.batch<unknown>([
+    db.prepare(`${DOMACNOST} WHERE cislo = ?1`).bind(znama.cislo),
+    db
+      .prepare('SELECT meno, zmena, velkost FROM zaznamy WHERE domacnost = ?1 AND zmena > ?2 AND (?2 > 0 OR velkost > 0) ORDER BY zmena LIMIT ?3')
+      .bind(znama.cislo, od, STRANA_RIADKOV),
+  ]);
+  const d = domacnosti?.results[0] as Domacnost | undefined;
+  const riadky = (zoznam?.results ?? []) as { meno: string; zmena: number; velkost: number }[];
+  if (!d || d.zrusena !== null) return null;
   // Zabudnuté mená prekážajú len tomu, kto dopĺňa staršie údaje. Kto práve načítava všetko, prechádza aj cez staré
   // čísla živých záznamov. Vyššie číslo, než server pozná, má program len po obnove databázy zo zálohy.
   if (od > d.zmena || (od > 0 && od < d.zabudnute && !vsetko)) return { cislo: 0, dalsie: true, nacitaj_vsetko: true, ...prazdne };
-  if (od === d.zmena) return { cislo: od, dalsie: false, nacitaj_vsetko: false, ...prazdne };
-
-  // Kto začína od nuly, zmazané mená nepotrebuje. Na ďalších stranách áno: záznam sa mohol zmazať počas načítavania.
-  const { results: riadky } = await db
-    .prepare('SELECT meno, zmena, velkost FROM zaznamy WHERE domacnost = ?1 AND zmena > ?2 AND (?2 > 0 OR velkost > 0) ORDER BY zmena LIMIT ?3')
-    .bind(d.cislo, od, STRANA_RIADKOV)
-    .all<{ meno: string; zmena: number; velkost: number }>();
   let zivych = 0;
   let bajtov = 0;
-  const strana = riadky.slice(0, STRANA_RIADKOV);
+  const strana = [...riadky];
   const koniec = riadky.findIndex((r) => {
     if (r.velkost === 0) return false;
     zivych += 1;

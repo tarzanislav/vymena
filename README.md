@@ -19,9 +19,9 @@ Záznamy sa šifrujú už v programe spoločným kľúčom domácnosti. **Server
 | náhodné mená záznamov a ich poradie | kľúč domácnosti – uložený je len odtlačok SHA-256 prístupu |
 | či je domácnosť zrušená | mená ľudí a zariadení; adresu IP kód nečíta a neukladá |
 
-**Cloudflare** ako poskytovateľ siete adresu IP a čas každého spojenia technicky vidí. Trvalé záznamy (Workers Logs) sú vypnuté; kód vypisuje len kódy udalostí, napríklad `zaznam_ulozeny`, a vidno ich iba naživo. Databáza je v jurisdikcii EÚ.
+**Cloudflare** ako poskytovateľ siete adresu IP a čas každého spojenia technicky vidí. Trvalé záznamy (Workers Logs) sú vypnuté; kód vypisuje len kódy udalostí, napríklad `zaznam_ulozeny`, a vidno ich iba naživo. **Živý záznam v Cloudflare (Live logs) však ukazuje aj celé požiadavky, preto jeho snímku ani výpis nikomu neposielaj.** Prístup a zakladací kód v ňom Cloudflare zakrýva. Databáza je v jurisdikcii EÚ.
 
-**Uchovanie:** posledná verzia záznamu, kým ju program obnovuje. Záznam, ktorý 90 dní nikto neobnovil, sa zmaže a na jeho meno server po ďalších 90 dňoch zabudne. Po zrušení domácnosti ostane len odtlačok jej kľúča, aby sa pod ním už nedalo zapísať. Zmazané údaje môže Cloudflare ešte 7 dní držať v zálohe databázy (Time Travel), stále zašifrované.
+**Uchovanie:** posledná verzia záznamu, kým ju program obnovuje. Záznam, ktorý 90 dní nikto neobnovil, sa zmaže a na jeho meno server po ďalších 90 dňoch zabudne. Po zrušení domácnosti ostane len odtlačok jej kľúča, aby sa pod ním už nedalo zapísať, a k nemu časy založenia a zrušenia a počítadlá. Zmazané údaje môže Cloudflare ešte 7 dní držať v zálohe databázy (Time Travel), stále zašifrované.
 
 ## Nasadenie krok po kroku (pre vlastníka)
 
@@ -48,7 +48,7 @@ Tlačidlá v Cloudflare a GitHube sa občas premenujú. **Kľúče nikdy neposie
 
    ```powershell
    [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
-   $h = @{ 'Zakladaci-Kod' = [IO.File]::ReadAllText('D:\KLUCE\vymena-zakladaci.txt').Trim() }
+   $h = @{ 'Zakladaci-Secret' = [IO.File]::ReadAllText('D:\KLUCE\vymena-zakladaci.txt').Trim() }
    Invoke-RestMethod 'https://ADRESA/_stav' -Headers $h
    ```
    Očakávaš prázdny zoznam `domacnosti`. Bez hlavičky musí prísť chyba 404.
@@ -67,11 +67,16 @@ Tlačidlá v Cloudflare a GitHube sa občas premenujú. **Kľúče nikdy neposie
 | Beh plánovača je neúspešný | Upratovanie zlyhalo a nič nezmenilo, zajtra to skúsi znova. Keď sa to opakuje, pozri stav D1. |
 | Po nasadení je horšie | Workers & Pages → `vymena` → Deployments → **Rollback**. |
 
-**Obnova databázy zo zálohy (Time Travel).** Hneď po nej spusti v konzole D1 `UPDATE domacnosti SET zmena = zmena + 1000000, zabudnute = zmena + 1000000;`. Všetky programy potom načítajú všetko nanovo. Bez toho by program, ktorý už videl vyššie čísla, mohol niektoré zmeny vynechať.
+**Obnova databázy zo zálohy (Time Travel).** Všetko v konzole D1:
+
+1. **Pred obnovou** si zapíš čísla zrušených domácností: `SELECT cislo FROM domacnosti WHERE zrusena IS NOT NULL;`. Staršia záloha by ich oživila, aj s kľúčom strateného počítača.
+2. Obnov databázu.
+3. Pre každé zapísané číslo spusti oba príkazy z riadka „Zrušiť cudziu domácnosť“.
+4. Spusti `UPDATE domacnosti SET zmena = zmena + 1000000, zabudnute = zmena + 1000000;`. Programy potom načítajú všetko nanovo. Bez toho by program, ktorý už videl vyššie čísla, mohol niektoré zmeny vynechať.
 
 ## Spotreba a limity
 
-Bezplatný plán dovolí denne 100 000 požiadaviek **spolu za celý účet** a 10 ms procesora na požiadavku.
+Bezplatný plán dovolí denne 100 000 požiadaviek, 5 miliónov prečítaných a 100 000 zapísaných riadkov D1 **spolu za celý účet**, teda aj s ostatnými službami na ňom (napríklad `orchidea-kanal`), a 10 ms procesora na požiadavku.
 
 | Zariadení s oknom otvoreným celý deň | Požiadaviek denne | Z limitu účtu |
 |---|---|---|
@@ -85,7 +90,7 @@ Bezplatný plán dovolí denne 100 000 požiadaviek **spolu za celý účet** a 
 | zápisov | 1 000 za deň (UTC), presne |
 | volaní | asi 300 za minútu, len približne (počíta sa v pamäti jednej inštancie) |
 
-Prázdna otázka prečíta z databázy jeden riadok. Zápis zapíše najviac 6 riadkov D1 a prečíta najviac toľko riadkov, koľko má domácnosť záznamov.
+Prázdna otázka prečíta z databázy jeden riadok. Zápis zapíše najviac 6 riadkov a prečíta asi toľko, koľko má domácnosť záznamov (pri 400 najviac 420). Päť domácností na všetkých stropoch naraz by denne prečítalo asi 2,1 milióna riadkov, desať asi 4,2 milióna. Bežná domácnosť je hlboko pod tým.
 
 **Známe obmedzenia.** Kto pozná adresu, vie aj bez kľúča míňať denné požiadavky účtu; uložiť ani prečítať nič nevie a programy medzitým pracujú ďalej so svojimi údajmi. Kto má kľúč domácnosti, môže v nej všetko – aj ju zrušiť. Server môže záznam zatajiť alebo novému zariadeniu dať starší; zmeniť ho nevie. Služba počíta s jednou databázou D1 bez replikácie na čítanie; nezapínaj ju.
 

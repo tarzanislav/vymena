@@ -59,7 +59,7 @@ describe('politika repozitára', () => {
     }
     // Do textu SQL sa smie vložiť len pevná konštanta. / Hodnoty idú vždy cez bind().
     const sql = citaj('src/databaza.ts');
-    assert.deepEqual([...new Set([...sql.matchAll(/\$\{([^}]*)\}/g)].map((m) => m[1]))], []);
+    assert.deepEqual([...new Set([...sql.matchAll(/\$\{([^}]*)\}/g)].map((m) => m[1]))], ['DOMACNOST']);
     assert.doesNotMatch(sql, /prepare\([^)]*'\s*\+|\+\s*'/);
   });
 

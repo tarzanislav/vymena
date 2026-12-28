@@ -63,7 +63,7 @@ export class Vymena {
   }
 
   zaloz(kluc: string, kod: string = this.kod): Promise<Odpoved> {
-    return this.ziadaj('/domacnost', { metoda: 'POST', kluc, hlavicky: { 'Zakladaci-Kod': kod } });
+    return this.ziadaj('/domacnost', { metoda: 'POST', kluc, hlavicky: { 'Zakladaci-Secret': kod } });
   }
 
   async domacnost(): Promise<string> {
@@ -88,11 +88,14 @@ export class Vymena {
   }
 }
 
-/** Vzorový program: číta zmeny presne podľa docs/rozhranie.md. */
+/** Vzorový program: číta zmeny presne podľa docs/rozhranie.md, aj keď sa načítanie kedykoľvek preruší. */
 export class Citatel {
   readonly zname = new Map<string, string>();
+  /** Uložené číslo. Pri načítaní všetkého sa mení až na jeho konci. */
   cislo = 0;
   stran = 0;
+  /** Rozrobené načítanie všetkého: odkiaľ pokračovať a čo už prišlo. Po reštarte programu sa stratí a začne sa znova. */
+  private vsetko: { od: number; videne: Set<string> } | null = null;
   private readonly v: Vymena;
   private readonly kluc: string;
 
@@ -101,24 +104,32 @@ export class Citatel {
     this.kluc = kluc;
   }
 
+  /** Program sa vypol a zapol: ostalo len to, čo si uložil. */
+  restart(): void {
+    this.vsetko = null;
+  }
+
   async zosulad(): Promise<void> {
-    let videne: Set<string> | null = this.cislo === 0 ? new Set() : null;
+    if (this.cislo === 0) this.vsetko ??= { od: 0, videne: new Set() };
     for (;;) {
-      const s = await this.v.zmeny(this.kluc, this.cislo, videne !== null);
+      const s = await this.v.zmeny(this.kluc, this.vsetko?.od ?? this.cislo, this.vsetko !== null);
       this.stran += 1;
       if (this.stran > 10_000) throw new Error('načítavanie nekončí');
-      this.cislo = s.cislo;
       if (s.nacitaj_vsetko) {
-        videne = new Set();
+        this.cislo = 0;
+        this.vsetko = { od: 0, videne: new Set() };
         continue;
       }
       for (const { meno } of s.zmazane) this.zname.delete(meno);
       for (const z of s.zaznamy) {
         this.zname.set(z.meno, z.obal);
-        videne?.add(z.meno);
+        this.vsetko?.videne.add(z.meno);
       }
+      if (this.vsetko && s.dalsie) this.vsetko.od = s.cislo;
+      else this.cislo = s.cislo;
       if (s.dalsie) continue;
-      if (videne) for (const meno of [...this.zname.keys()]) if (!videne.has(meno)) this.zname.delete(meno);
+      if (this.vsetko) for (const meno of [...this.zname.keys()]) if (!this.vsetko.videne.has(meno)) this.zname.delete(meno);
+      this.vsetko = null;
       return;
     }
   }

@@ -9,7 +9,7 @@ describe('domácnosti', () => {
     const kluc = novyKluc();
     assert.equal((await v.zaloz(kluc, novyKluc())).stav, 404);
     assert.equal((await v.ziadaj('/domacnost', { metoda: 'POST', kluc })).stav, 404, 'bez kódu');
-    assert.equal((await v.ziadaj('/domacnost', { metoda: 'POST', hlavicky: { 'Zakladaci-Kod': v.kod } })).stav, 400, 'bez prístupu');
+    assert.equal((await v.ziadaj('/domacnost', { metoda: 'POST', hlavicky: { 'Zakladaci-Secret': v.kod } })).stav, 400, 'bez prístupu');
     assert.equal((await v.zaloz(v.kod)).stav, 400, 'kód nesmie byť prístupom');
     assert.equal(v.db.pocet('domacnosti'), 0);
     const o = await v.zaloz(kluc);
@@ -67,7 +67,7 @@ describe('domácnosti', () => {
     await v.uloz(kluc, zmazane, 1);
     await v.zmaz(kluc, zmazane);
     await v.domacnost();
-    const o = await v.ziadaj('/_stav', { hlavicky: { 'Zakladaci-Kod': v.kod } });
+    const o = await v.ziadaj('/_stav', { hlavicky: { 'Zakladaci-Secret': v.kod } });
     const cas = v.cas / 1000;
     assert.deepEqual(json(o), {
       cas,
@@ -78,7 +78,7 @@ describe('domácnosti', () => {
       ],
     });
     assert.equal((await v.ziadaj('/_stav', { kluc })).stav, 404);
-    assert.equal((await v.ziadaj('/_stav', { hlavicky: { 'Zakladaci-Kod': kluc } })).stav, 404);
+    assert.equal((await v.ziadaj('/_stav', { hlavicky: { 'Zakladaci-Secret': kluc } })).stav, 404);
   });
 
   it('priveľmi rýchle otázky zastaví do konca minúty a druhú domácnosť neobmedzí', async () => {
@@ -89,6 +89,10 @@ describe('domácnosti', () => {
     const o = await v.ziadaj('/zmeny?od=0', { kluc: a });
     assert.deepEqual([o.stav, json(o), o.hlavicky.get('Retry-After')], [429, { chyba: 'prirychlo' }, '40']);
     assert.equal((await v.ziadaj('/zmeny?od=0', { kluc: b })).stav, 200);
+    const zrusenie = new Vymena();
+    const ukradnuta = await zrusenie.domacnost();
+    for (let i = 0; i <= NAJVIAC_ZA_MINUTU; i++) await zrusenie.ziadaj('/zmeny?od=0', { kluc: ukradnuta });
+    assert.equal((await zrusenie.ziadaj('/domacnost', { metoda: 'DELETE', kluc: ukradnuta })).stav, 200, 'zrušenie brzda nezdrží');
     v.cas += 40_000;
     assert.equal((await v.ziadaj('/zmeny?od=0', { kluc: a })).stav, 200);
   });

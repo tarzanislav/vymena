@@ -7,6 +7,7 @@ import { nacitajNastavenia } from './nastavenia.ts';
 import type { Nastavenia, Prostredie } from './nastavenia.ts';
 import { chyba, json, nenajdene } from './odpovede.ts';
 import { citajTelo } from './telo.ts';
+import { VAHA_PLNEJ } from './tempo.ts';
 import type { Tempo } from './tempo.ts';
 import { NAJVIAC_TELO, jeMeno, rozoberObal, rozoberOd, rozoberPoradie } from './tvar.ts';
 import { zapis } from './zaznam.ts';
@@ -26,7 +27,7 @@ type Metody = Readonly<Record<string, Obsluha>>;
 function najdiCestu(cesta: string): { readonly metody: Metody; readonly meno: string } | null {
   switch (cesta) {
     case '/domacnost':
-      return { metody: { POST: zaloz, DELETE: prihlaseny(zrus) }, meno: '' };
+      return { metody: { POST: zaloz, DELETE: prihlaseny(zrus, false) }, meno: '' };
     case '/zmeny':
       return { metody: { GET: prihlaseny(zmeny) }, meno: '' };
     case '/_stav':
@@ -62,8 +63,11 @@ export async function obsluz(ziadost: Request, k: Kontext): Promise<Response> {
 // Vlastník: zakladací kód
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Slovo „Secret“ v mene je zámer: Cloudflare hodnotu takej hlavičky v živom zázname zakryje. */
+const HLAVICKA_KODU = 'Zakladaci-Secret';
+
 async function maKod(ziadost: Request, n: Nastavenia): Promise<boolean> {
-  const kod = dekodujKluc(ziadost.headers.get('Zakladaci-Kod') ?? '');
+  const kod = dekodujKluc(ziadost.headers.get(HLAVICKA_KODU) ?? '');
   return kod !== null && rovnake(await odtlacok(kod), n.odtlacokKodu);
 }
 
@@ -113,15 +117,15 @@ const zrusena = (): Response => chyba(410, 'zrusena');
 
 type ObsluhaDomacnosti = (ziadost: Request, k: Kontext, d: Domacnost, meno: string) => Promise<Response>;
 
-/** Pustí ďalej len požiadavku s kľúčom platnej domácnosti. */
+/** Pustí ďalej len požiadavku s kľúčom platnej domácnosti. Zrušenie brzda nezdrží: môže ísť o ukradnuté zariadenie. */
 const prihlaseny =
-  (obsluha: ObsluhaDomacnosti): Obsluha =>
+  (obsluha: ObsluhaDomacnosti, brzdit = true): Obsluha =>
   async (ziadost, k, _, meno) => {
     const pristup = klucZHlavicky(ziadost.headers.get('Authorization'));
     const domacnost = pristup && (await d1.domacnostPodlaKluca(k.db, await odtlacok(pristup)));
     if (!domacnost) return nenajdene();
     if (domacnost.zrusena !== null) return zrusena();
-    const cakat = k.tempo.pocitaj(domacnost.cislo, k.teraz());
+    const cakat = brzdit ? k.tempo.pocitaj(domacnost.cislo, k.teraz()) : 0;
     if (cakat > 0) {
       zapis('prirychlo');
       return chyba(429, 'prirychlo', { 'Retry-After': String(cakat) });
@@ -158,7 +162,10 @@ async function uloz(ziadost: Request, k: Kontext, d: Domacnost, meno: string): P
       return chyba(429, 'denny_limit', { 'Retry-After': String(Math.ceil(((d1.den(teraz) + 1) * d1.DEN_MS - teraz) / 1000)) });
     case 'plna':
       zapis('plna_domacnost');
+      k.tempo.pocitaj(d.cislo, teraz, VAHA_PLNEJ);
       return chyba(507, 'plna_domacnost');
+    case 'skus_znova':
+      return chyba(503, 'nedostupne', { 'Retry-After': '1' });
     case 'zrusena':
       return zrusena();
   }
@@ -175,7 +182,8 @@ async function zmeny(ziadost: Request, k: Kontext, d: Domacnost): Promise<Respon
   const od = rozoberOd(searchParams.get('od'));
   const vsetko = searchParams.get('vsetko') ?? '0';
   if (od === null || !['0', '1'].includes(vsetko)) return chyba(400, 'zle_od');
-  return json(await d1.zmenyOd(k.db, d, od, vsetko === '1'));
+  const strana = await d1.zmenyOd(k.db, d, od, vsetko === '1');
+  return strana ? json(strana) : zrusena();
 }
 
 async function zrus(_: Request, k: Kontext, d: Domacnost): Promise<Response> {

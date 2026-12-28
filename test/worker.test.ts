@@ -1,6 +1,7 @@
 // Integračné testy skutočného Workera v lokálnom workerd cez Wrangler: produkčný wrangler.jsonc, skutočné D1 (lokálne)
 // a migrácie. Nič sa nesťahuje zo siete a nič sa nenasadzuje. Overujú aj počty riadkov D1 z tabuľky v README.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createTestHarness } from 'wrangler';
@@ -14,7 +15,7 @@ process.env['WRANGLER_SEND_METRICS'] = 'false';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const kod = novyKluc();
-const harness = createTestHarness({ root, workers: [{ configPath: './wrangler.jsonc', secrets: { ZAKLADACI_KOD: kod } }] });
+const harness = createTestHarness({ root, workers: [{ configPath: './wrangler.jsonc', secrets: { ZAKLADACI_KOD: kod }, vars: { NAJVIAC_DOMACNOSTI: '10' } }] });
 
 interface Meta {
   readonly rows_read: number;
@@ -31,7 +32,7 @@ async function ziadaj(cesta: string, z: Ziadost = {}): Promise<Odpoved> {
   const r = await harness.fetch(`${SLUZBA}${cesta}`, init);
   return { stav: r.status, hlavicky: r.headers as unknown as Headers, telo: await r.text() };
 }
-const zaloz = (kluc: string): Promise<Odpoved> => ziadaj('/domacnost', { metoda: 'POST', kluc, hlavicky: { 'Zakladaci-Kod': kod } });
+const zaloz = (kluc: string): Promise<Odpoved> => ziadaj('/domacnost', { metoda: 'POST', kluc, hlavicky: { 'Zakladaci-Secret': kod } });
 async function domacnost(): Promise<string> {
   const kluc = novyKluc();
   const o = await zaloz(kluc);
@@ -118,6 +119,18 @@ describe('služba vo workerd so skutočným D1', () => {
     assert.ok(spolu <= 6, String(spolu));
   });
 
+  it('kontrola stropov pri 400 záznamoch prečíta riadky len raz', async () => {
+    const db = await databaza();
+    await domacnost();
+    const cislo = Number((await db.prepare('SELECT MAX(cislo) AS n FROM domacnosti WHERE ?1 = ?1').bind(1).run()).results[0]?.['n']);
+    await db.prepare("WITH RECURSIVE r (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM r WHERE i < 399) INSERT INTO zaznamy (domacnost, meno, poradie, zmena, cas, velkost, obal) SELECT ?1, printf('%022d', i), 1, i, 0, 10, 'x' FROM r").bind(cislo).run();
+    await db.prepare('UPDATE domacnosti SET zmena = 399 WHERE cislo = ?1').bind(cislo).run();
+    const sql = (await readFile(new URL('../src/databaza.ts', import.meta.url), 'utf8')).match(/`(INSERT INTO zaznamy[\s\S]*?RETURNING zmena)`/)?.[1] ?? '';
+    const { meta } = await db.prepare(sql).bind(cislo, noveMeno(), 1, 1, 4127, 'y', 1, 1000, 400, 26_214_400).run();
+    assert.ok(meta.rows_read > 300 && meta.rows_read <= 420, String(meta.rows_read));
+    await db.prepare('DELETE FROM zaznamy WHERE domacnost = ?1').bind(cislo).run();
+  });
+
   it('denný plánovač zmaže neobnovené a zabudne na staré zmazané', async () => {
     const kluc = await domacnost();
     const [stary, novy] = [noveMeno(), noveMeno()];
@@ -142,6 +155,6 @@ describe('služba vo workerd so skutočným D1', () => {
   it('bez zakladacieho kódu vráti 503', async () => {
     await harness.update({ root, workers: [{ configPath: './wrangler.jsonc' }] });
     assert.equal((await ziadaj('/zmeny?od=0', { kluc: novyKluc() })).stav, 503);
-    assert.equal((await ziadaj('/_stav', { hlavicky: { 'Zakladaci-Kod': kod } })).stav, 503);
+    assert.equal((await ziadaj('/_stav', { hlavicky: { 'Zakladaci-Secret': kod } })).stav, 503);
   });
 });

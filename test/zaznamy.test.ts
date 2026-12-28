@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { NAJVIAC_BAJTOV, NAJVIAC_ZAPISOV_DEN, NAJVIAC_ZAZNAMOV, STRANA_BAJTOV, STRANA_RIADKOV, STRANA_ZAZNAMOV } from '../src/databaza.ts';
+import type { Databaza } from '../src/databaza.ts';
+import { NAJVIAC_BAJTOV, NAJVIAC_ZAPISOV_DEN, NAJVIAC_ZAZNAMOV, STRANA_BAJTOV, STRANA_RIADKOV, STRANA_ZAZNAMOV, domacnostPodlaKluca, ulozZaznam, zmenyOd } from '../src/databaza.ts';
 import { upratuj } from '../src/obsluha.ts';
-import { NAJVIAC_KROKOV, velkostObalu } from '../src/tvar.ts';
-import { Citatel, DEN, Vymena, json, noveMeno, obal } from './support/vymena.ts';
+import { NAJVIAC_KROKOV, rozoberObal, velkostObalu } from '../src/tvar.ts';
+import { Citatel, DEN, Vymena, json, noveMeno, obal, odtlacokKluca } from './support/vymena.ts';
 
 const cislo = (o: { telo: string }): number => (JSON.parse(o.telo) as { cislo: number }).cislo;
 
@@ -71,6 +72,43 @@ describe('zápis záznamu', () => {
     assert.equal(v.db.sqlite.prepare('SELECT zapisov FROM domacnosti').get()?.['zapisov'], 1);
   });
 
+  it('hodiny skáčuce okolo polnoci denný strop nevynulujú', async () => {
+    const v = new Vymena();
+    const kluc = await v.domacnost();
+    v.db.sqlite.exec(`UPDATE domacnosti SET den = ${Math.floor(v.cas / DEN)}, zapisov = ${NAJVIAC_ZAPISOV_DEN - 2}`);
+    const polnoc = v.cas + DEN / 2;
+    const stavy: number[] = [];
+    for (const posun of [-1, 0, -1, 0, -1]) {
+      v.cas = polnoc + posun;
+      stavy.push((await v.uloz(kluc, noveMeno(), 1)).stav);
+      if (posun === 0) v.db.sqlite.exec(`UPDATE domacnosti SET zapisov = ${NAJVIAC_ZAPISOV_DEN}`);
+    }
+    assert.deepEqual(stavy, [200, 200, 429, 429, 429]);
+    v.db.sqlite.exec('UPDATE domacnosti SET zapisov = 5');
+    for (const posun of [-1, 0]) {
+      v.cas = polnoc + posun;
+      await v.uloz(kluc, noveMeno(), 1);
+    }
+    assert.equal(v.db.sqlite.prepare('SELECT zapisov FROM domacnosti').get()?.['zapisov'], 7);
+  });
+
+  it('keď dôvod odmietnutia medzitým pominul, program má zápis zopakovať', async () => {
+    const v = new Vymena();
+    const kluc = await v.domacnost();
+    const o = rozoberObal(new TextEncoder().encode(obal()));
+    assert.ok(o);
+    // Dávka, ktorá nič nezapísala, hoci stropy ani poradie zápisu nebránia.
+    const db: Databaza = { prepare: (sql) => v.db.prepare(sql), batch: () => Promise.resolve([{ results: [] }, { results: [] }]) };
+    assert.deepEqual(await ulozZaznam(db, 1, { meno: noveMeno(), poradie: 1, obal: o }, v.cas), { druh: 'skus_znova' });
+    const meno = noveMeno();
+    await v.uloz(kluc, meno, 9);
+    await v.zmaz(kluc, meno);
+    assert.deepEqual(await ulozZaznam(db, 1, { meno, poradie: 1, obal: o }, v.cas), { druh: 'skus_znova' }, 'zmazaný záznam nie je staré poradie');
+    v.db.batch = db.batch;
+    const odpoved = await v.uloz(kluc, meno, 1);
+    assert.deepEqual([odpoved.stav, odpoved.hlavicky.get('Retry-After')], [503, '1']);
+  });
+
   it('drží strop počtu záznamov; prepísať a po zmazaní pridať sa dá', async () => {
     const v = new Vymena();
     const kluc = await v.domacnost();
@@ -81,6 +119,9 @@ describe('zápis záznamu', () => {
     assert.equal((await v.uloz(kluc, meno, 1)).stav, 200);
     const o = await v.uloz(kluc, noveMeno(), 1);
     assert.deepEqual([o.stav, json(o)], [507, { chyba: 'plna_domacnost' }]);
+    // Opakovanie do plnej domácnosti je drahé, preto ho brzda zastaví už po troch pokusoch.
+    assert.deepEqual([(await v.uloz(kluc, noveMeno(), 1)).stav, (await v.uloz(kluc, noveMeno(), 1)).stav, (await v.uloz(kluc, noveMeno(), 1)).stav], [507, 507, 429]);
+    v.cas += 60_000;
     assert.equal((await v.uloz(kluc, meno, 2)).stav, 200);
     await v.zmaz(kluc, meno);
     assert.equal((await v.uloz(kluc, noveMeno(), 1)).stav, 200);
@@ -193,6 +234,77 @@ describe('zmeny a zmazanie', () => {
       UPDATE domacnosti SET zmena = ${pocet + 1};`);
     const s = [await v.zmeny(kluc, 1), await v.zmeny(kluc, 1 + STRANA_RIADKOV), await v.zmeny(kluc, 1 + STRANA_RIADKOV * 2)];
     assert.deepEqual(s.map((x) => [x.zmazane.length, x.dalsie]), [[STRANA_RIADKOV, true], [STRANA_RIADKOV, true], [10, false]]);
+  });
+});
+
+describe('prerušenie a súbeh pri čítaní', () => {
+  // Zariadenie má záznam, ktorý sa zmazal a server naň už zabudol; ostatných je viac než na jednu stranu.
+  async function dlhoVypnute(): Promise<{ v: Vymena; kluc: string; c: Citatel; mena: string[] }> {
+    const v = new Vymena();
+    const kluc = await v.domacnost();
+    const mena = Array.from({ length: STRANA_ZAZNAMOV + 10 }, noveMeno);
+    const zmazane = noveMeno();
+    for (const m of [zmazane, ...mena]) await v.uloz(kluc, m, 1);
+    const c = new Citatel(v, kluc);
+    await c.zosulad();
+    await v.zmaz(kluc, zmazane);
+    v.cas += 91 * DEN;
+    v.db.sqlite.exec(`UPDATE zaznamy SET cas = ${v.cas} WHERE velkost > 0`);
+    await upratuj(v.db, v.cas);
+    for (const m of mena) await v.uloz(kluc, m, 2);
+    return { v, kluc, c, mena: mena.sort() };
+  }
+
+  for (const [ako, restart] of [['výpadku', false], ['reštarte programu', true]] as const) {
+    it(`po ${ako} uprostred načítania všetkého neostane zmazaný záznam ako živý`, async () => {
+      const { v, c, mena } = await dlhoVypnute();
+      const zmeny = v.zmeny.bind(v);
+      let volani = 0;
+      v.zmeny = (...a) => (++volani === 3 ? Promise.reject(new Error('503')) : zmeny(...a));
+      await assert.rejects(c.zosulad());
+      assert.equal(volani, 3, 'oznam, prvá strana, výpadok');
+      if (restart) c.restart();
+      await c.zosulad();
+      assert.deepEqual([...c.zname.keys()].sort(), mena);
+      await c.zosulad();
+      assert.deepEqual([...c.zname.keys()].sort(), mena);
+    });
+  }
+
+  it('upratovanie alebo zrušenie medzi overením kľúča a čítaním strany sa nestratí', async () => {
+    const v = new Vymena();
+    const kluc = await v.domacnost();
+    const [zmazane, zive] = [noveMeno(), noveMeno()];
+    await v.uloz(kluc, zmazane, 1);
+    await v.uloz(kluc, zive, 1);
+    await v.zmaz(kluc, zmazane);
+    v.cas += 91 * DEN;
+    await v.uloz(kluc, zive, 2);
+    const pred = await domacnostPodlaKluca(v.db, odtlacokKluca(kluc));
+    assert.ok(pred);
+    await upratuj(v.db, v.cas);
+    assert.equal((await zmenyOd(v.db, pred, 2, false))?.nacitaj_vsetko, true);
+    await v.ziadaj('/domacnost', { metoda: 'DELETE', kluc });
+    assert.equal(await zmenyOd(v.db, pred, 2, false), null);
+    v.db.sqlite.exec('UPDATE domacnosti SET zrusena = NULL');
+    const batch = v.db.batch.bind(v.db);
+    v.db.batch = async <T>(p: Parameters<typeof batch>[0]) => {
+      v.db.sqlite.exec(`UPDATE domacnosti SET zrusena = ${v.cas}`);
+      return batch<T>(p);
+    };
+    assert.equal((await v.ziadaj('/zmeny?od=1', { kluc })).stav, 410);
+  });
+
+  it('na zmazané meno sa zabudne až 90 dní po zmazaní, nie po zápise', async () => {
+    const v = new Vymena();
+    const kluc = await v.domacnost();
+    const meno = noveMeno();
+    await v.uloz(kluc, meno, 1);
+    v.cas += 80 * DEN;
+    await v.zmaz(kluc, meno);
+    v.cas += 80 * DEN;
+    await upratuj(v.db, v.cas);
+    assert.deepEqual((await v.zmeny(kluc, 1)).zmazane.map((z) => z.meno), [meno]);
   });
 });
 

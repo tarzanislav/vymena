@@ -1,13 +1,32 @@
 // Pokusy obísť pravidlá: cudzie kľúče, metódy, nešifrované spojenie, nekonečné telo, poruchy a úniky do záznamu.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import * as d1 from '../src/databaza.ts';
 import { HLAVICKY } from '../src/odpovede.ts';
+import { NAJVIAC_ZA_MINUTU } from '../src/tempo.ts';
+import { NAJVIAC_TELO } from '../src/tvar.ts';
 import { Vymena, json, noveMeno, novyKluc, obal, zaznamy } from './support/vymena.ts';
 import type { Odpoved } from './support/vymena.ts';
 
 const NENAJDENE = '{"chyba":"nenajdene"}\n';
 
 describe('útoky', () => {
+  it('dohodnuté čísla a hlavičky sa nemenia omylom', () => {
+    assert.deepEqual(
+      [d1.NAJVIAC_ZAZNAMOV, d1.NAJVIAC_BAJTOV, d1.NAJVIAC_ZAPISOV_DEN, d1.UCHOVANIE_DNI, d1.STRANA_ZAZNAMOV, d1.STRANA_BAJTOV, d1.STRANA_RIADKOV, NAJVIAC_ZA_MINUTU, NAJVIAC_TELO],
+      [400, 26_214_400, 1000, 90, 50, 524_288, 200, 300, 131_072],
+    );
+    assert.deepEqual(HLAVICKY, [
+      ['Cache-Control', 'no-store'],
+      ['Content-Security-Policy', "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox"],
+      ['Cross-Origin-Resource-Policy', 'same-origin'],
+      ['Referrer-Policy', 'no-referrer'],
+      ['Strict-Transport-Security', 'max-age=63072000'],
+      ['X-Content-Type-Options', 'nosniff'],
+      ['X-Frame-Options', 'DENY'],
+    ]);
+  });
+
   it('bez platného kľúča je každá odpoveď rovnaká a databázu nezmení', async () => {
     const v = new Vymena();
     const kluc = await v.domacnost();
