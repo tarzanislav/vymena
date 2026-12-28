@@ -9,7 +9,7 @@ ORCHIDEA ──zašifrované──▶ výmena ◀──zašifrované── Veče
 
 Záznamy sa šifrujú už v programe spoločným kľúčom domácnosti. **Server ich nečíta a nevie ich dešifrovať.** Presný opis volaní je v [docs/rozhranie.md](docs/rozhranie.md).
 
-> **Stav:** naprogramované a otestované, zatiaľ nenasadené.
+> **Stav:** v prevádzke od 28. 12. 2026 na účte Cloudflare **Sluzby**; programy sa pripájajú postupne.
 
 ## Čo vidí a nevidí prevádzkovateľ
 
