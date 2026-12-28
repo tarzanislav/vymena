@@ -153,7 +153,9 @@ describe('služba vo workerd so skutočným D1', () => {
   });
 
   it('bez zakladacieho kódu vráti 503', async () => {
-    await harness.update({ root, workers: [{ configPath: './wrangler.jsonc' }] });
+    // Prázdna hodnota je pre službu to isté ako chýbajúca. Keby sa tu vynechala, Wrangler by si kód vzal zo súboru
+    // .dev.vars, ktorý má v priečinku ten, kto si službu spúšťa miestne.
+    await harness.update({ root, workers: [{ configPath: './wrangler.jsonc', secrets: { ZAKLADACI_KOD: '' } }] });
     assert.equal((await ziadaj('/zmeny?od=0', { kluc: novyKluc() })).stav, 503);
     assert.equal((await ziadaj('/_stav', { hlavicky: { 'Zakladaci-Secret': kod } })).stav, 503);
   });

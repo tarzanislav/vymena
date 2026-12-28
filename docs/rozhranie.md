@@ -51,8 +51,9 @@ Pre programy ORCHIDEA a Večernica. Podľa schválenej verzie 3 so spresneniami 
 Horné `cislo` si program uloží a pošle ho nabudúce ako `od`; výnimka je načítanie všetkého (bod 3). Zmeny idú od najstaršej. Jedna odpoveď má najviac 50 záznamov alebo 512 KiB obalov (vždy aspoň jeden) a najviac 200 riadkov spolu so zmazanými. Ako text má do 750 000 znakov, menší strop si program nedávaj.
 
 1. **`dalsie: true`** = hneď sa pýtať znova od nového `cislo`.
-2. **`zmazane`** sú záznamy, ktoré zmazal program, aj tie, ktoré server zmazal sám po 90 dňoch bez obnovenia. Vlastný záznam zmazaný serverom nahraj znova pod tým istým menom s vyšším poradím.
-3. **Načítanie všetkého.** Začína sa od `od=0`, pri novom programe alebo keď príde `nacitaj_vsetko: true` (vtedy je `cislo` 0 a `dalsie` true).
+2. **`zmazane`** sú záznamy, ktoré zmazal program, aj tie, ktoré server zmazal sám po 90 dňoch bez obnovenia. Vlastný záznam zmazaný serverom nahraj znova pod tým istým menom s vyšším poradím. **`zmazane` platí aj počas načítania všetkého:** záznam z prvej strany sa mohol zmazať, kým prišla druhá. Odstráň ho a vyškrtni aj zo zoznamu mien, ktoré prišli.
+3. **Načítanie všetkého.** Začína sa od `od=0`, a to pri novom programe, keď príde `nacitaj_vsetko: true` (vtedy je `cislo` 0 a `dalsie` true) a pravidelne raz denne.
+   - **Denné načítanie všetkého je povinné pre každý program:** najneskôr 30 hodín po poslednom dokončenom, po dlhšom vypnutí teda pri prvom spojení. Presný čas nech má každý program iný, aby nezačínali naraz. Len tak sa nájde to, čo čísla neprezradia, napríklad keď sa databáza vrátila zo zálohy a iný program do nej už zapísal.
    - Ku **každej** strane pridaj `vsetko=1`, teda `/zmeny?od=<N>&vsetko=1`. Bez toho by sa načítanie väčšej domácnosti mohlo začínať stále odznova. Mimo načítania všetkého `vsetko=1` nikdy neposielaj, vypína ochranu pred zabudnutými menami.
    - Mená, ktoré prídu, si zapisuj. Pri `dalsie: false` odstráň cudzie záznamy, ktoré neprišli, a **až vtedy natrvalo ulož `cislo`**. Ďalej sa pýtaj bez `vsetko=1`.
    - Po 429, 503 alebo bez spojenia počkaj a pokračuj tým istým `od`, s `vsetko=1` a s tým istým zoznamom mien.
