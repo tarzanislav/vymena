@@ -5,6 +5,7 @@ import { NAJVIAC_BAJTOV, NAJVIAC_ZAPISOV_DEN, NAJVIAC_ZAZNAMOV, STRANA_BAJTOV, S
 import { upratuj } from '../src/obsluha.ts';
 import { NAJVIAC_KROKOV, rozoberObal, velkostObalu } from '../src/tvar.ts';
 import { Citatel, DEN, Vymena, json, noveMeno, obal, odtlacokKluca } from './support/vymena.ts';
+import type { Strana } from './support/vymena.ts';
 
 const cislo = (o: { telo: string }): number => (JSON.parse(o.telo) as { cislo: number }).cislo;
 
@@ -270,6 +271,47 @@ describe('prerušenie a súbeh pri čítaní', () => {
       assert.deepEqual([...c.zname.keys()].sort(), mena);
     });
   }
+
+  it('záznam zmazaný počas načítania všetkého v programe neostane', async () => {
+    const v = new Vymena();
+    const kluc = await v.domacnost();
+    const mena = Array.from({ length: STRANA_ZAZNAMOV + 10 }, noveMeno);
+    for (const m of mena) await v.uloz(kluc, m, 1);
+    const c = new Citatel(v, kluc);
+    await c.zosulad();
+    const zmeny = v.zmeny.bind(v);
+    const strany: Strana[] = [];
+    v.zmeny = async (...a) => {
+      const s = await zmeny(...a);
+      if (strany.push(s) === 1) await v.zmaz(kluc, mena[0] ?? '');
+      return s;
+    };
+    c.nacitajVsetko();
+    await c.zosulad();
+    assert.equal(strany[0]?.zaznamy[0]?.meno, mena[0], 'najprv prišiel');
+    assert.deepEqual(strany[1]?.zmazane.map((z) => z.meno), [mena[0]], 'potom sa zmazal');
+    assert.deepEqual([...c.zname.keys()].sort(), mena.slice(1).sort());
+  });
+
+  it('denné načítanie všetkého nájde, čo čísla po obnove zo zálohy neprezradia', async () => {
+    const v = new Vymena();
+    const kluc = await v.domacnost();
+    const [stary, zmazany, cudzi] = [noveMeno(), noveMeno(), noveMeno()];
+    await v.uloz(kluc, stary, 1);
+    await v.uloz(kluc, zmazany, 1);
+    const c = new Citatel(v, kluc);
+    await c.zosulad();
+    // Záloha je staršia než druhý záznam a skôr než sa program spýta, iné zariadenie zapíše dva nové.
+    v.db.sqlite.exec(`DELETE FROM zaznamy WHERE meno = '${zmazany}'; UPDATE domacnosti SET zmena = 1;`);
+    await v.uloz(kluc, cudzi, 1);
+    const novy = noveMeno();
+    await v.uloz(kluc, novy, 1);
+    await c.zosulad();
+    assert.deepEqual([...c.zname.keys()].sort(), [stary, zmazany, novy].sort(), 'samotné zmeny rozdiel neukážu');
+    c.nacitajVsetko();
+    await c.zosulad();
+    assert.deepEqual([...c.zname.keys()].sort(), [stary, cudzi, novy].sort());
+  });
 
   it('upratovanie alebo zrušenie medzi overením kľúča a čítaním strany sa nestratí', async () => {
     const v = new Vymena();

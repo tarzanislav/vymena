@@ -109,18 +109,26 @@ export class Citatel {
     this.vsetko = null;
   }
 
+  /** Povinné denné načítanie všetkého: ďalšie zosúladenie začne od nuly. Uložené číslo sa zmení až na jeho konci. */
+  nacitajVsetko(): void {
+    this.vsetko = { od: 0, videne: new Set() };
+  }
+
   async zosulad(): Promise<void> {
-    if (this.cislo === 0) this.vsetko ??= { od: 0, videne: new Set() };
+    if (this.cislo === 0 && !this.vsetko) this.nacitajVsetko();
     for (;;) {
       const s = await this.v.zmeny(this.kluc, this.vsetko?.od ?? this.cislo, this.vsetko !== null);
       this.stran += 1;
       if (this.stran > 10_000) throw new Error('načítavanie nekončí');
       if (s.nacitaj_vsetko) {
         this.cislo = 0;
-        this.vsetko = { od: 0, videne: new Set() };
+        this.nacitajVsetko();
         continue;
       }
-      for (const { meno } of s.zmazane) this.zname.delete(meno);
+      for (const { meno } of s.zmazane) {
+        this.zname.delete(meno);
+        this.vsetko?.videne.delete(meno);
+      }
       for (const z of s.zaznamy) {
         this.zname.set(z.meno, z.obal);
         this.vsetko?.videne.add(z.meno);

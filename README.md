@@ -90,7 +90,7 @@ Bezplatný plán dovolí denne 100 000 požiadaviek, 5 miliónov prečítaných 
 | zápisov | 1 000 za deň (UTC), presne |
 | volaní | asi 300 za minútu, len približne (počíta sa v pamäti jednej inštancie) |
 
-Prázdna otázka prečíta z databázy jeden riadok. Zápis zapíše najviac 6 riadkov a prečíta asi toľko, koľko má domácnosť záznamov (pri 400 najviac 420). Päť domácností na všetkých stropoch naraz by denne prečítalo asi 2,1 milióna riadkov, desať asi 4,2 milióna. Bežná domácnosť je hlboko pod tým.
+Prázdna otázka prečíta z databázy jeden riadok. Zápis zapíše najviac 6 riadkov a prečíta asi toľko, koľko má domácnosť záznamov (pri 400 najviac 420). Päť domácností na všetkých stropoch naraz by denne prečítalo asi 2,1 milióna riadkov, desať asi 4,2 milióna. Bežná domácnosť je hlboko pod tým. Povinné denné načítanie všetkého pridá zariadeniu niekoľko požiadaviek, pri plnej domácnosti (25 MB) asi 60.
 
 **Známe obmedzenia.** Kto pozná adresu, vie aj bez kľúča míňať denné požiadavky účtu; uložiť ani prečítať nič nevie a programy medzitým pracujú ďalej so svojimi údajmi. Kto má kľúč domácnosti, môže v nej všetko – aj ju zrušiť. Server môže záznam zatajiť alebo novému zariadeniu dať starší; zmeniť ho nevie. Služba počíta s jednou databázou D1 bez replikácie na čítanie; nezapínaj ju.
 
