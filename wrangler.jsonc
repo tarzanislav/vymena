@@ -19,8 +19,8 @@
     {
       "binding": "DB",
       "database_name": "vymena",
-      // >>> DOPLNIŤ: ID databázy z Cloudflare (README, krok 2). Nie je to tajomstvo. Kým je tu tento text, nasadenie stojí.
-      "database_id": "DOPLNIT-ID-DATABAZY-D1",
+      // ID databázy z Cloudflare (README, krok 2). Nie je to tajomstvo.
+      "database_id": "91150d11-a98f-4a37-a6f7-bb9c747050bf",
       // Údaje len v EÚ. Určuje sa pri vytvorení databázy a neskôr sa NEDÁ zmeniť.
       "jurisdiction": "eu",
       "migrations_dir": "migrations"
